@@ -1,0 +1,6 @@
+data/
+crops/
+.git/
+__pycache__/
+*.pyc
+.venv/

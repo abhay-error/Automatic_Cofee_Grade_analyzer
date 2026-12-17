@@ -1,70 +1,115 @@
-# Automatic coffee grade analyzer
+# Bean Grader: coffee bean grading from a photo
 
-Grades a photo of a single green (pre-roast) Arabica coffee bean as A (premium), B (good), C (standard) or D (defective). It cuts the bean out of the photo, measures 44 colour, texture and shape features, and classifies them with XGBoost. Everything runs on a laptop CPU, no GPU needed.
+Take a photo of green (pre-roast) coffee beans and get each bean graded A (premium), B (good), C (standard) or D (defective), with a confidence for every bean and a summary for the whole lot. It runs on your own machine, in a browser, with no account and no upload.
 
-This is the practical side of my coffee grading papers (see [publications](https://github.com/abhay-error/publications)). It uses the same classical feature families as that work: CIELAB colour, LBP, GLCM, Gabor and morphology. It does not include the YOLOv11 or CGO-XGBoost parts of those papers.
+A fine-tuned BEiT vision transformer scores **98.5%** on 582 held-out beans. The website handles one bean or a whole tray in a single photo.
 
-![Evaluation](assets/evaluation.png)
-
-## Results
-
-Trained on 800 images, 200 per grade, sampled at random from the [coffee bean grading dataset](https://huggingface.co/datasets/SamruddhK/coffee-bean-grading-dataset) on Hugging Face. The 160 images in the test set were never used for training.
-
-| Grade | Precision | Recall | F1 |
-|---|---|---|---|
-| A, premium | 0.87 | 0.85 | 0.86 |
-| B, good | 0.80 | 0.90 | 0.85 |
-| C, standard | 1.00 | 0.93 | 0.96 |
-| D, defective | 0.90 | 0.88 | 0.89 |
-
-Test accuracy is 88.7% (macro-F1 0.889). Five-fold cross-validation on the training split gives 93.0% +/- 1.8%; the 160-image test set is small, so I quote the lower number. Most errors are A mistaken for B. Raw numbers are in [`models/metrics.json`](models/metrics.json).
-
-### A caveat about the dataset
-
-The grades in this dataset were photographed under slightly different lighting and on different paper. A model that never sees the bean, only the image border and aspect ratio, scores 72% on the four grades (chance is 25%). My first version scored 96% partly for that reason. I now white-balance every photo against its own paper background before measuring colour, which brought accuracy down to the figure above. Bean size and shape can still correlate with camera distance, so expect lower accuracy on photos taken in a setup the dataset doesn't cover.
+![The website grading a tray of 12 beans](assets/website_tray.png)
 
 ## Run it
+
+The quickest way, on Windows, macOS or Linux. This creates a virtualenv, installs everything, downloads the model weights (about 160 MB, once) and opens the site:
 
 ```bash
 git clone https://github.com/abhay-error/Automatic_Cofee_Grade_analyzer.git
 cd Automatic_Cofee_Grade_analyzer
-pip install -r requirements.txt
+run.bat          # Windows
+./run.sh         # macOS / Linux
 ```
 
-The trained model is already in `models/`. To grade photos:
+With Docker:
 
 ```bash
-python predict.py bean.jpg                    # one image
-python predict.py photos/ --save-overlay out/ # a folder, with annotated copies
-streamlit run app.py                          # upload page in the browser
+docker compose up --build        # then open http://localhost:8000
 ```
 
-Photograph one bean on a plain light background with even light. Several beans in one frame won't work; the segmenter picks one blob.
-
-## Retrain
+Free on the web, with one command, using a [Hugging Face Space](https://huggingface.co/docs/hub/spaces-sdks-docker) (16 GB RAM, CPU):
 
 ```bash
-python scripts/download_data.py --per-class 200 --out data   # about 800 images, ~50 MB after resizing
-python scripts/train.py --data data
+pip install huggingface_hub
+huggingface-cli login
+python deploy/huggingface_space.py --name coffee-bean-grader
 ```
 
-Use `--per-class 800` to train on most of the dataset. You can also point `train.py --data` at your own folder with one subfolder per grade.
+Other hosts work from the same `Dockerfile` (Railway, Fly.io, Cloud Run, your own server). It reads the `PORT` environment variable. The model needs about 1.5 GB of RAM, so Render's free tier is too small; `render.yaml` uses its 2 GB plan.
+
+Try it without photos: open the site and click a sample, or go to `http://localhost:8000/?sample=tray`.
+
+## Using it
+
+- Photograph beans on a plain, light surface (white paper is ideal) with even light.
+- Space the beans apart. Touching beans are read as one blob.
+- Any number of beans per photo, up to 20 photos at a time. Drag and drop, pick files, or use the phone camera.
+- Click a bean or its chip to see the probability for each grade. Beans below your confidence threshold are dashed so you can recheck them.
+- Export the results as CSV. Past lots are kept in your browser only.
+
+There is also a command line:
+
+```bash
+python predict.py bean.jpg
+python predict.py photos/ --save-overlay out/
+```
+
+## How accurate is it
+
+The data is the public [coffee bean grading dataset](https://huggingface.co/datasets/SamruddhK/coffee-bean-grading-dataset) (3,877 photos, one bean each, four grades; MIT). Split 70/15/15 into train, validation and test, stratified by grade. The test split was scored once at the end.
+
+| Model | Test accuracy | Macro-F1 |
+|---|---|---|
+| **BEiT-base, fine-tuned (served)** | **98.5%** | 0.985 |
+| DINOv2-base, fine-tuned | 97.6% | 0.976 |
+| BEiT + DINOv2 ensemble, 8-view test-time augmentation | 97.9% | 0.979 |
+| Classical: 44 hand-made features + XGBoost | 96.8% | 0.967 |
+
+BEiT per grade: A 0.977 F1, B 0.977, C 1.000, D 0.985. Of 582 test beans, 9 were wrong, mostly A and B mixed up.
+
+Things worth knowing about these numbers:
+
+- **The ensemble did not help.** Validation picked it by one image out of 581, and on the test set it was slightly worse than BEiT alone while costing 16 times the compute. I serve single BEiT. I made that choice after seeing the test numbers, so treat the 98.5% as slightly optimistic and the gaps between the top three rows as noise (582 beans means one bean is 0.17%).
+- **The classical row used a different split** (80/20, 776 test images), so it is a rough comparison.
+- **Five transformers were compared before fine-tuning**, frozen with a linear classifier on validation: BEiT-base 95.9%, DINOv2-base 95.7%, DINOv2-small 94.7%, Swin-base 94.1%, ViT-base 92.4%. The top two were then fine-tuned. Full tables are in `models/`.
+
+### A shortcut in the dataset
+
+Each grade was photographed in slightly different lighting. A model that never sees a bean, only the border of the photo, still gets 72% on the four grades (chance is 25%). So a model can look good by recognising the lighting. To avoid that, every bean is cut out, white-balanced against its own paper, and pasted on a neutral grey square before any model sees it. Some crops still keep a faint shadow, and bean size still correlates a little with camera distance. Expect lower accuracy on photos from a setup the dataset doesn't cover.
 
 ## How it works
 
-1. **Segment.** Estimate the local paper colour with a coarse median filter, score each pixel by its CIELAB distance from it (chroma weighted over lightness so the shadow drops out), threshold, and keep the largest blob that doesn't touch the frame edge.
-2. **White-balance** the image against the paper.
-3. **Measure 44 features** on the bean: 11 colour (L\*a\*b\*, HSV, lightness percentiles), 10 LBP bins, 6 GLCM statistics, 8 Gabor responses, 9 shape descriptors (area, aspect ratio, solidity, circularity, Hu moments).
-4. **Classify** with XGBoost. Colour, size and solidity matter most (see the chart above).
+1. **Find the beans.** Estimate the local paper colour, score each pixel by its distance from it (colour weighted over brightness so shadows drop out), threshold, and keep the blobs that look like beans.
+2. **Normalise.** White-balance against the paper, crop each bean, mask the background to grey, resize to 224 x 224. Training and the website use the same function, so they see identical input.
+3. **Classify.** The fine-tuned BEiT gives a probability for each grade.
+4. **Summarise.** Counts per grade, the share of defective beans, and a simple lot index (A = 100, B = 67, C = 33, D = 0). The index is a convenience I made up, not an industry standard.
 
-Code is in [`coffee_grader/features.py`](coffee_grader/features.py).
+Project layout:
 
-## Limitations
+```
+coffee_grader/   segmentation, features, model code
+web/             FastAPI server and the single-page site (no build step, no CDN)
+scripts/         download data, make crops, benchmark, fine-tune, build serving config
+models/          metrics, classical model; transformer weights come from the GitHub release
+tests/           pytest suite, run in CI
+```
 
-- One bean per photo.
-- Trained on Coorg Arabica photographed on paper. Other origins, backgrounds or phones are untested.
-- The labels are expert grades of the visible bean, not a cup-quality score.
+## Retrain it
 
-## Citation
+```bash
+pip install -r requirements-train.txt
+python scripts/download_data.py --per-class 1100 --out data      # all 3,877 photos
+python scripts/make_crops.py --data data --out crops
+python scripts/benchmark_backbones.py --crops crops              # optional: compare backbones
+python scripts/finetune.py --model microsoft/beit-base-patch16-224-pt22k-ft22k --out models/candidates/beit-base
+python scripts/build_serving.py --crops crops --serve beit-base
+```
 
-If you use this, please cite the dataset and papers listed in [publications](https://github.com/abhay-error/publications).
+Fine-tuning took about 30 seconds per epoch (10 epochs) on an 8 GB RTX 2000 Ada laptop GPU. All models used here are Apache-2.0 open weights.
+
+## Limits
+
+- Trained on Arabica from Coorg, India, photographed on paper. Other origins, backgrounds and cameras are untested.
+- The labels are expert judgements of how a bean looks, not a cup-quality score. This is not a certified grading.
+- The classical model and CLI grade one bean per photo; the website's transformer handles many.
+- The "mixed tray" sample is a composite I built from test-set beans for the demo, with every bean resized to the same size. It is not a real tray photo and not a benchmark.
+
+## Cite
+
+If this helps your work, please cite the dataset and the papers listed in [publications](https://github.com/abhay-error/publications). Code is MIT; see `LICENSE`.

@@ -1,0 +1,32 @@
+[
+  {
+    "model": "microsoft/beit-base-patch16-224-pt22k-ft22k",
+    "val_accuracy": 0.9586919104991394,
+    "val_macro_f1": 0.9587804852118815,
+    "seconds": 75
+  },
+  {
+    "model": "facebook/dinov2-base",
+    "val_accuracy": 0.9569707401032702,
+    "val_macro_f1": 0.9567527506618354,
+    "seconds": 44
+  },
+  {
+    "model": "facebook/dinov2-small",
+    "val_accuracy": 0.9466437177280551,
+    "val_macro_f1": 0.9472938981877728,
+    "seconds": 21
+  },
+  {
+    "model": "microsoft/swin-base-patch4-window7-224",
+    "val_accuracy": 0.9414802065404475,
+    "val_macro_f1": 0.9410734423361335,
+    "seconds": 43
+  },
+  {
+    "model": "google/vit-base-patch16-224-in21k",
+    "val_accuracy": 0.9242685025817556,
+    "val_macro_f1": 0.92469482174383,
+    "seconds": 38
+  }
+]

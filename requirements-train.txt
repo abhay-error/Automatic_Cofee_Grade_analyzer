@@ -1,0 +1,4 @@
+# Extra packages for downloading data and retraining
+-r requirements.txt
+matplotlib>=3.7
+requests>=2.31

@@ -2,4 +2,8 @@ __pycache__/
 *.pyc
 .venv/
 data/
+crops/
+models/candidates/
+models/transformer/
 .DS_Store
+out/

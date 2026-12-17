@@ -31,7 +31,7 @@ def list_images():
 def fetch(job):
     grade, remote, out = job
     dest = out / grade / Path(remote).name
-    if dest.exists():
+    if dest.exists() and dest.stat().st_size > 1000:
         return True
     try:
         r = requests.get(f"{BASE}/{remote}", timeout=60)
@@ -53,13 +53,14 @@ def main():
     ap.add_argument("--per-class", type=int, default=150)
     ap.add_argument("--out", default="data")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--workers", type=int, default=8, help="parallel downloads")
     a = ap.parse_args()
     out, rnd = Path(a.out), random.Random(a.seed)
     jobs = []
     for g, names in list_images().items():
         picked = rnd.sample(sorted(names), min(a.per_class, len(names)))
         jobs += [(g, f, out) for f in picked]
-    with ThreadPoolExecutor(8) as ex:
+    with ThreadPoolExecutor(a.workers) as ex:
         ok = sum(ex.map(fetch, jobs))
     print(f"Downloaded {ok}/{len(jobs)} images to {out}/")
 

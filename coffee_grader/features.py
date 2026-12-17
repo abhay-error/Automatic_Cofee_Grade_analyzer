@@ -27,8 +27,8 @@ def load_image(path_or_array) -> np.ndarray:
     return img
 
 
-def segment_bean(img: np.ndarray):
-    """Return (mask, contour) of the largest bean-like blob, or (None, None).
+def _bean_contours(img: np.ndarray):
+    """Return (list of bean-like contours, mask shape).
 
     The background (paper) colour is estimated from the image border; every pixel is scored
     by its CIELAB distance from it. Shadows are mostly neutral grey, so chroma is weighted
@@ -60,12 +60,36 @@ def segment_bean(img: np.ndarray):
         touches = x <= 2 or y <= 2 or x + cw >= w - 2 or y + ch >= h - 2
         if 0.0005 * frame < area < 0.25 * frame and not touches:
             good.append(c)
+    return good, mask.shape
+
+
+def _fill(contours, shape):
+    m = np.zeros(shape, np.uint8)
+    cv2.drawContours(m, contours, -1, 255, -1)
+    return m
+
+
+def segment_bean(img: np.ndarray):
+    """Return (mask, contour) of the largest bean-like blob, or (None, None)."""
+    good, shape = _bean_contours(img)
     if not good:
         return None, None
     c = max(good, key=cv2.contourArea)
-    clean = np.zeros(mask.shape, np.uint8)
-    cv2.drawContours(clean, [c], -1, 255, -1)
-    return clean, c
+    return _fill([c], shape), c
+
+
+def segment_all(img: np.ndarray, min_rel_area: float = 0.25, max_beans: int = 60):
+    """Every bean in the photo as a list of contours, largest first.
+
+    Blobs smaller than `min_rel_area` of the biggest one are treated as dust and dropped.
+    Beans should be spaced apart: touching beans merge into one blob.
+    """
+    good, _ = _bean_contours(img)
+    if not good:
+        return []
+    top = max(cv2.contourArea(c) for c in good)
+    keep = [c for c in good if cv2.contourArea(c) >= min_rel_area * top]
+    return sorted(keep, key=cv2.contourArea, reverse=True)[:max_beans]
 
 
 def white_balance(img, mask, target: float = 235.0):
@@ -77,6 +101,32 @@ def white_balance(img, mask, target: float = 235.0):
     far = cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (41, 41))) == 0
     bg = np.median(img[far].reshape(-1, 3), axis=0).astype(np.float32)
     return np.clip(img.astype(np.float32) * (target / np.maximum(bg, 1.0)), 0, 255).astype(np.uint8)
+
+
+def bean_crop(img_wb: np.ndarray, contour, size: int = 224):
+    """Bean on a neutral grey square (size x size, BGR). Shared by training and inference so
+    the two always see identical input. `img_wb` must already be white-balanced."""
+    mask = _fill([contour], img_wb.shape[:2])
+    x, y, w, h = cv2.boundingRect(contour)
+    pad = int(0.08 * max(w, h)) + 2
+    x0, y0 = max(x - pad, 0), max(y - pad, 0)
+    x1, y1 = min(x + w + pad, img_wb.shape[1]), min(y + h + pad, img_wb.shape[0])
+    roi, m = img_wb[y0:y1, x0:x1].copy(), mask[y0:y1, x0:x1]
+    roi[m == 0] = 128
+    side = max(roi.shape[:2])
+    canvas = np.full((side, side, 3), 128, np.uint8)
+    oy, ox = (side - roi.shape[0]) // 2, (side - roi.shape[1]) // 2
+    canvas[oy:oy + roi.shape[0], ox:ox + roi.shape[1]] = roi
+    return cv2.resize(canvas, (size, size), interpolation=cv2.INTER_AREA)
+
+
+def extract_beans(img: np.ndarray, size: int = 224):
+    """Segment every bean and return [(contour, 224x224 crop)], white-balanced against the paper."""
+    contours = segment_all(img)
+    if not contours:
+        return []
+    wb = white_balance(img, _fill(contours, img.shape[:2]))
+    return [(c, bean_crop(wb, c, size)) for c in contours]
 
 
 def crop_to_bean(img, mask, pad: int = 8):
