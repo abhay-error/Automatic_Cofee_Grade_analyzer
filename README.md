@@ -23,15 +23,28 @@ With Docker:
 docker compose up --build        # then open http://localhost:8000
 ```
 
-Free on the web, with one command, using a [Hugging Face Space](https://huggingface.co/docs/hub/spaces-sdks-docker) (16 GB RAM, CPU):
+### Put it on the web
+
+The same `Dockerfile` runs anywhere. It reads the `PORT` environment variable and needs about 2 GB of RAM, so most free tiers (Render's 512 MB, Koyeb's) are too small.
+
+| Host | Cost | Notes |
+|---|---|---|
+| Azure Container Apps | Free for students ([Azure for Students](https://azure.microsoft.com/free/students), also in the GitHub Student Pack) | Commands below |
+| Google Cloud Run | Monthly free allowance, card required | `gcloud run deploy --source . --memory 2Gi --port 8000` |
+| Oracle Always Free VM | Free, card for identity check | `docker compose up --build -d` on the VM |
+| Hugging Face Space | Docker Spaces need PRO | `python deploy/huggingface_space.py --name coffee-bean-grader` |
+| Render | Paid 2 GB plan | `render.yaml` is included |
+
+Azure Container Apps, from the repo root with the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) installed:
 
 ```bash
-pip install huggingface_hub
-huggingface-cli login
-python deploy/huggingface_space.py --name coffee-bean-grader
+az login
+az group create -n coffee-grader -l westeurope
+az containerapp up -n coffee-grader -g coffee-grader --source . --ingress external --target-port 8000
+az containerapp update -n coffee-grader -g coffee-grader --cpu 1 --memory 2Gi
 ```
 
-Other hosts work from the same `Dockerfile` (Railway, Fly.io, Cloud Run, your own server). It reads the `PORT` environment variable. The model needs about 1.5 GB of RAM, so Render's free tier is too small; `render.yaml` uses its 2 GB plan.
+The last command prints nothing useful on its own; the site address is in the output of `az containerapp show -n coffee-grader -g coffee-grader --query properties.configuration.ingress.fqdn`. These cloud commands are written from the vendors' docs and I have not run them on a live account, so open an issue if one needs fixing.
 
 Try it without photos: open the site and click a sample, or go to `http://localhost:8000/?sample=tray`.
 
